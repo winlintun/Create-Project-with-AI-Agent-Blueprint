@@ -1,10 +1,7 @@
 """Workspace-Aware Memory Resolver (`harness/memory/workspace_memory.py`).
 
-Resolves memory and log paths consistently for BOTH:
-- Current project (`workforce_root`) -> `workforce_root/memory_store/` & `workforce_root/logs/`
-- External project (`--workspace` / `--workforce`) -> Zero-Pollution isolation under
-  `workforce_root/workspaces/<slug>/memory_store/` & `workforce_root/workspaces/<slug>/logs/`,
-  inheriting global user preferences from `workforce_root/memory_store/long_term/user_preferences.json`.
+Keeps global preferences at `workforce_root/memory_store/` and, for external
+workspaces, isolates episodes and the vector index under `workspaces/<slug>/`.
 """
 
 from __future__ import annotations
@@ -76,22 +73,32 @@ def open_workspace_memory(
     )
     vec = InMemoryCosineVectorStore(persist_path=ctx.vector_index_path)
 
-    # Backfill vector store from existing LTM episodes if vector index is empty
-    if vec.count() == 0:
-        for idx, ep in enumerate(ltm.list_episodes(limit=0)):
-            topic = str(ep.get("topic", ""))
-            summary = str(ep.get("summary", ""))
-            ts = str(ep.get("timestamp", idx))
-            vec.upsert(
-                doc_id=f"ep:{ts}:{idx}",
-                text=f"{topic}\n{summary}\n{' '.join(ep.get('tags', []))}",
-                metadata={
-                    "topic": topic,
-                    "timestamp": ts,
-                    "tags": ep.get("tags", []),
-                    "workspace": ep.get("workspace", ctx.workspace_slug),
-                },
-            )
+    # Reconcile the persisted vector index with the episode log.
+    indexed = vec.doc_ids()
+    episodes = ltm.list_episodes(limit=0)
+    expected_ids = {
+        f"ep:{ep.get('timestamp', idx)}" for idx, ep in enumerate(episodes)
+    }
+    for stale_id in indexed:
+        if stale_id.startswith("ep:") and stale_id not in expected_ids:
+            vec.remove(stale_id)
+    for idx, ep in enumerate(episodes):
+        topic = str(ep.get("topic", ""))
+        summary = str(ep.get("summary", ""))
+        ts = str(ep.get("timestamp", idx))
+        doc_id = f"ep:{ts}"
+        if doc_id in indexed:
+            continue
+        vec.upsert(
+            doc_id=doc_id,
+            text=f"{topic}\n{summary}\n{' '.join(ep.get('tags', []))}",
+            metadata={
+                "topic": topic,
+                "timestamp": ts,
+                "tags": ep.get("tags", []),
+                "workspace": ep.get("workspace", ctx.workspace_slug),
+            },
+        )
     return ctx, ltm, vec
 
 
@@ -101,7 +108,7 @@ def format_memory_snapshot_markdown(
     *,
     recent_limit: int = 8,
 ) -> str:
-    """Render a compact Markdown snapshot of LTM preferences + recent episodes for CLI context."""
+    """Render persistent preferences + recent episodes for CLI context injection."""
     ctx, ltm, _vec = open_workspace_memory(workforce_root, workspace_root)
     prefs: dict[str, Any] = ltm.get_preferences()
     episodes = ltm.list_episodes(limit=recent_limit)
@@ -111,10 +118,6 @@ def format_memory_snapshot_markdown(
         f"- Workspace Scope: `{ctx.workspace_slug}` (`{ctx.workspace_root}`)",
         f"- Memory Store   : `{ctx.long_term_path}`",
         f"- Vector Index   : `{ctx.vector_index_path}`",
-        "- To query memory: `python3 main.py --memory-read \"<query>\"` "
-        + (f"`--workspace \"{ctx.workspace_root}\"`" if ctx.is_external else ""),
-        "- To save memory (CEO approved): `python3 main.py --memory-write \"<topic>\" \"<summary>\" --approve` "
-        + (f"`--workspace \"{ctx.workspace_root}\"`" if ctx.is_external else ""),
         "",
         "### User Preferences",
     ]

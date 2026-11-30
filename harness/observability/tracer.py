@@ -11,15 +11,17 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from harness.budget import BudgetGuard
 from harness.validators import ensure_path_within_root, validate_session_id
 
 
 class ObservabilityTracer:
-    def __init__(self, logs_root: Path) -> None:
+    def __init__(self, logs_root: Path, budget_guard: BudgetGuard | None = None) -> None:
         self.trace_dir = logs_root / "trace_logs"
         self.cost_dir = logs_root / "cost_logs"
         self.trace_dir.mkdir(parents=True, exist_ok=True)
         self.cost_dir.mkdir(parents=True, exist_ok=True)
+        self.budget_guard = budget_guard
 
     def _append_jsonl(self, directory: Path, file_key: str, entry: dict[str, Any]) -> None:
         safe_key = validate_session_id(file_key)
@@ -82,4 +84,10 @@ class ObservabilityTracer:
             "estimated_cost_usd": estimated_cost_usd,
         }
         self._append_jsonl(self.cost_dir, session_id, entry)
+        if self.budget_guard is not None:
+            self.budget_guard.record_usage(
+                session_id,
+                cost_usd=estimated_cost_usd,
+                tokens=input_tokens + output_tokens,
+            )
         return entry

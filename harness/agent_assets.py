@@ -53,19 +53,7 @@ SUBAGENT_SPECS: tuple[tuple[str, str, int, str, str], ...] = (
 )
 
 
-def _pick_tier_model(
-    wf_root: Path, tier: int, *, provider_hint: str | None = None
-) -> str:
-    if provider_hint == "claude":
-        cfg_path = wf_root / "config" / "model_tiers.yaml"
-        if cfg_path.is_file():
-            cfg = load_tier_config(cfg_path)
-            key = "tier_1_orchestrators" if tier == 1 else "tier_2_staff_executors"
-            for m in cfg.get(key, {}).get("models", []):
-                if isinstance(m, dict) and str(m.get("provider", "")).lower() == "anthropic":
-                    return str(m.get("model", "claude-sonnet-4-5"))
-        return "claude-sonnet-4-5" if tier == 1 else "haiku"
-
+def _pick_tier_model(wf_root: Path, tier: int) -> str:
     cfg_path = wf_root / "config" / "model_tiers.yaml"
     if not cfg_path.is_file():
         return "claude-sonnet-4-5" if tier == 1 else "gemini-3.5-flash-lite"
@@ -112,11 +100,7 @@ def _render_subagent_md(
 
 
 def _copy_skills_and_subagents(
-    wf_root: Path,
-    skills_dst: Path,
-    agents_dst: Path,
-    *,
-    provider_hint: str | None = None,
+    wf_root: Path, skills_dst: Path, agents_dst: Path
 ) -> tuple[int, int]:
     skills_dst.mkdir(parents=True, exist_ok=True)
     agents_dst.mkdir(parents=True, exist_ok=True)
@@ -128,14 +112,14 @@ def _copy_skills_and_subagents(
             skill_md.read_text(encoding="utf-8"), encoding="utf-8"
         )
         skill_count += 1
-    tpl = wf_root / "skills" / "create-prd" / "feature-template.md"
-    if tpl.is_file():
-        (skills_dst / "create-prd" / "feature-template.md").write_text(
-            tpl.read_text(encoding="utf-8"), encoding="utf-8"
-        )
+    for extra_md in sorted((wf_root / "skills").glob("*/*.md")):
+        if extra_md.name != "SKILL.md":
+            dst_file = skills_dst / extra_md.parent.name / extra_md.name
+            dst_file.parent.mkdir(parents=True, exist_ok=True)
+            dst_file.write_text(extra_md.read_text(encoding="utf-8"), encoding="utf-8")
 
-    t1_model = _pick_tier_model(wf_root, 1, provider_hint=provider_hint)
-    t2_model = _pick_tier_model(wf_root, 2, provider_hint=provider_hint)
+    t1_model = _pick_tier_model(wf_root, 1)
+    t2_model = _pick_tier_model(wf_root, 2)
     agent_count = 0
     for name, desc, tier, tools, guidance in SUBAGENT_SPECS:
         model = t1_model if tier == 1 else t2_model
@@ -156,14 +140,25 @@ def render_claude_assets(
             claude_md.read_text(encoding="utf-8"), encoding="utf-8"
         )
     s_cnt, a_cnt = _copy_skills_and_subagents(
-        wf_root, home / "skills", home / "agents", provider_hint="claude"
+        wf_root, home / "skills", home / "agents"
     )
     settings_path = home / "settings.json"
     settings_obj = build_claude_settings(protected)
     settings_path.write_text(json.dumps(settings_obj, indent=2) + "\n", encoding="utf-8")
+    mcp_cfg_path = home / "mcp_config.json"
+    mcp_cfg = {
+        "mcpServers": {
+            "workforce": {
+                "command": "python3",
+                "args": [str(wf_root / "mcp_server.py")],
+            }
+        }
+    }
+    mcp_cfg_path.write_text(json.dumps(mcp_cfg, indent=2) + "\n", encoding="utf-8")
     return {
         "config_dir": str(home),
         "settings_path": str(settings_path),
+        "mcp_config_path": str(mcp_cfg_path),
         "skills_count": s_cnt,
         "agents_count": a_cnt,
         "deny_rules_count": len(settings_obj["permissions"]["deny"]),
@@ -181,6 +176,13 @@ def render_opencode_assets(
     oc_cfg = {
         "$schema": "https://opencode.ai/config.json",
         "instructions": [str(context_md_path)],
+        "mcp": {
+            "workforce": {
+                "type": "local",
+                "command": ["python3", str(wf_root / "mcp_server.py")],
+                "enabled": True,
+            }
+        },
     }
     cfg_path = state_dir / "opencode.json"
     cfg_path.write_text(json.dumps(oc_cfg, indent=2) + "\n", encoding="utf-8")
@@ -190,3 +192,27 @@ def render_opencode_assets(
         "skills_count": s_cnt,
         "agents_count": a_cnt,
     }
+
+
+def render_cross_platform_manifests(wf_root: Path, state_dir: Path) -> dict[str, str]:
+    """Generate cross-platform plugin manifests (.claude-plugin, .cursor-plugin, .agents/plugins)."""
+    mcp_cmd = {"command": "python3", "args": [str(wf_root / "mcp_server.py")]}
+    manifest_body = {
+        "name": "personal-ai-workforce",
+        "version": "13.0.0",
+        "description": "4-Tier Personal AI Workforce (PGS v1, DeepResearch, FrontendDesign, UIReview)",
+        "skills": "./skills",
+        "mcpServers": {"workforce": mcp_cmd},
+    }
+    paths: dict[str, str] = {}
+    for rel_dir, fname in (
+        (".claude-plugin", "plugin.json"),
+        (".cursor-plugin", "plugin.json"),
+        (".agents/plugins", "workforce.json"),
+    ):
+        d = state_dir / rel_dir
+        d.mkdir(parents=True, exist_ok=True)
+        p = d / fname
+        p.write_text(json.dumps(manifest_body, indent=2) + "\n", encoding="utf-8")
+        paths[rel_dir] = str(p)
+    return paths

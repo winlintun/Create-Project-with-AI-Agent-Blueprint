@@ -1,101 +1,121 @@
-"""Researcher Tool: Real Web Search (Tavily / Brave / DuckDuckGo with graceful offline fallback)."""
+"""
+Researcher Tool: Live Multi-Provider Web Search (`tools/web_search_tool.py`)
+- Priority 1: Tavily Search API (`TAVILY_API_KEY`)
+- Priority 2: Brave Search API (`BRAVE_API_KEY`)
+- Priority 3: DuckDuckGo Lite HTML search (`https://lite.duckduckgo.com/lite/`) — zero API key
+- Safe Offline Fallback: Returns structured offline notice without crashing if network is unavailable.
+"""
 
 from __future__ import annotations
 
+import html
 import json
 import os
+import re
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from typing import Any
 
 try:
-    import httpx
+    import httpx  # type: ignore[import-not-found]
 
     HAS_HTTPX = True
 except ImportError:
     HAS_HTTPX = False
 
+DDG_LINK_RE = re.compile(
+    r'<a[^>]+class="result-link"[^>]+href="([^"]+)"[^>]*>(.*?)</a>', re.IGNORECASE | re.DOTALL
+)
+DDG_SNIP_RE = re.compile(
+    r'<td[^>]+class="result-snippet"[^>]*>(.*?)</td>', re.IGNORECASE | re.DOTALL
+)
+TAG_RE = re.compile(r"<[^>]+>")
 
-def _default_get_json(
-    url: str, headers: dict[str, str], timeout_seconds: int = 10
-) -> dict[str, Any]:
+
+def _clean_html(raw: str) -> str:
+    return re.sub(r"\s+", " ", html.unescape(TAG_RE.sub("", raw))).strip()
+
+
+def _http_get_text(url: str, headers: dict[str, str], timeout: int = 8) -> str:
     if HAS_HTTPX:
-        with httpx.Client(timeout=timeout_seconds) as client:
-            resp = client.get(url, headers=headers)
-            resp.raise_for_status()
-            return dict(resp.json())
+        with httpx.Client(timeout=timeout, follow_redirects=True) as client:
+            r = client.get(url, headers=headers)
+            r.raise_for_status()
+            return r.text
     req = urllib.request.Request(url, headers=headers, method="GET")
-    with urllib.request.urlopen(req, timeout=timeout_seconds) as uresp:  # nosec B310
-        return dict(json.loads(uresp.read().decode("utf-8")))
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read().decode("utf-8", errors="replace")
 
 
-def _default_post_json(
-    url: str, headers: dict[str, str], payload: dict[str, Any], timeout_seconds: int = 10
+def _http_post_json(
+    url: str, headers: dict[str, str], payload: dict[str, Any], timeout: int = 8
 ) -> dict[str, Any]:
     if HAS_HTTPX:
-        with httpx.Client(timeout=timeout_seconds) as client:
-            resp = client.post(url, headers=headers, json=payload)
-            resp.raise_for_status()
-            return dict(resp.json())
+        with httpx.Client(timeout=timeout) as client:
+            r = client.post(url, headers=headers, json=payload)
+            r.raise_for_status()
+            return dict(r.json())
     raw = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(url, data=raw, headers=headers, method="POST")
-    with urllib.request.urlopen(req, timeout=timeout_seconds) as uresp:  # nosec B310
-        return dict(json.loads(uresp.read().decode("utf-8")))
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return dict(json.loads(resp.read().decode("utf-8")))
+
+
+def parse_ddg_lite_html(html_text: str, max_results: int = 3) -> list[dict[str, str]]:
+    links = DDG_LINK_RE.findall(html_text)
+    snippets = [_clean_html(s) for s in DDG_SNIP_RE.findall(html_text)]
+    results: list[dict[str, str]] = []
+    for idx, (href, raw_title) in enumerate(links[:max_results]):
+        title = _clean_html(raw_title)
+        snip = snippets[idx] if idx < len(snippets) else ""
+        if title:
+            results.append({"title": title, "url": href, "snippet": snip})
+    return results
 
 
 def web_search(
     query: str,
     max_results: int = 3,
     *,
-    timeout_seconds: int = 10,
-    http_get_fn: Callable[[str, dict[str, str], int], dict[str, Any]] | None = None,
-    http_post_fn: Callable[[str, dict[str, str], dict[str, Any], int], dict[str, Any]] | None = None,
+    http_get_fn: Callable[[str, dict[str, str]], str] | None = None,
+    http_post_fn: Callable[[str, dict[str, str], dict[str, Any]], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Search the web via Tavily, Brave, or DuckDuckGo Instant Answer API."""
-    q = query.strip()
-    if not q:
-        return {"mode": "empty_query", "query": query, "max_results": max_results, "results": []}
+    get_fn = http_get_fn or _http_get_text
+    post_fn = http_post_fn or _http_post_json
+    fallback_errors: list[str] = []
 
-    get_fn = http_get_fn or _default_get_json
-    post_fn = http_post_fn or _default_post_json
-    limit = max(1, min(10, int(max_results)))
-    errors: list[str] = []
-
-    # 1. Tavily Search API (if TAVILY_API_KEY is configured)
     tavily_key = os.getenv("TAVILY_API_KEY", "").strip()
     if tavily_key:
         try:
             data = post_fn(
                 "https://api.tavily.com/search",
                 {"Content-Type": "application/json"},
-                {"api_key": tavily_key, "query": q, "max_results": limit},
-                timeout_seconds,
+                {"api_key": tavily_key, "query": query, "max_results": max_results},
             )
-            results = [
+            items = [
                 {
                     "title": str(r.get("title", "")),
                     "url": str(r.get("url", "")),
                     "snippet": str(r.get("content", ""))[:300],
                 }
-                for r in data.get("results", [])[:limit]
+                for r in data.get("results", [])[:max_results]
             ]
-            return {"mode": "tavily", "query": q, "max_results": limit, "results": results}
+            return {"mode": "tavily_live", "query": query, "results": items}
         except Exception as exc:  # noqa: BLE001
-            errors.append(f"tavily: {type(exc).__name__}: {exc}")
+            fallback_errors.append(f"tavily:{type(exc).__name__}")
 
-    # 2. Brave Search API (if BRAVE_API_KEY is configured)
     brave_key = os.getenv("BRAVE_API_KEY", "").strip()
     if brave_key:
         try:
-            qs = urllib.parse.urlencode({"q": q, "count": limit})
-            data = get_fn(
-                f"https://api.search.brave.com/res/v1/web/search?{qs}",
+            q_enc = urllib.parse.quote_plus(query)
+            raw = get_fn(
+                f"https://api.search.brave.com/res/v1/web/search?q={q_enc}&count={max_results}",
                 {"Accept": "application/json", "X-Subscription-Token": brave_key},
-                timeout_seconds,
             )
-            web_items = data.get("web", {}).get("results", [])[:limit]
-            results = [
+            data = json.loads(raw)
+            web_items = data.get("web", {}).get("results", [])[:max_results]
+            items = [
                 {
                     "title": str(r.get("title", "")),
                     "url": str(r.get("url", "")),
@@ -103,42 +123,31 @@ def web_search(
                 }
                 for r in web_items
             ]
-            return {"mode": "brave", "query": q, "max_results": limit, "results": results}
+            return {"mode": "brave_live", "query": query, "results": items}
         except Exception as exc:  # noqa: BLE001
-            errors.append(f"brave: {type(exc).__name__}: {exc}")
+            fallback_errors.append(f"brave:{type(exc).__name__}")
 
-    # 3. Zero-key fallback: DuckDuckGo Instant Answer API
     try:
-        qs = urllib.parse.urlencode({"q": q, "format": "json", "no_html": "1", "skip_disambig": "1"})
-        data = get_fn(
-            f"https://api.duckduckgo.com/?{qs}",
-            {"Accept": "application/json", "User-Agent": "PersonalAIWorkforce/10"},
-            timeout_seconds,
+        q_enc = urllib.parse.quote_plus(query)
+        html_body = get_fn(
+            f"https://lite.duckduckgo.com/lite/?q={q_enc}",
+            {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) PersonalAIWorkforce/13.0"},
         )
-        ddg_results: list[dict[str, str]] = []
-        if data.get("AbstractText"):
-            ddg_results.append({
-                "title": str(data.get("Heading", q)),
-                "url": str(data.get("AbstractURL", "")),
-                "snippet": str(data.get("AbstractText", ""))[:300],
-            })
-        for topic in data.get("RelatedTopics", []):
-            if len(ddg_results) >= limit:
-                break
-            if isinstance(topic, dict) and topic.get("Text"):
-                ddg_results.append({
-                    "title": str(topic.get("Text", ""))[:80],
-                    "url": str(topic.get("FirstURL", "")),
-                    "snippet": str(topic.get("Text", ""))[:300],
-                })
-        return {"mode": "duckduckgo", "query": q, "max_results": limit, "results": ddg_results[:limit]}
+        ddg_items = parse_ddg_lite_html(html_body, max_results=max_results)
+        if ddg_items:
+            return {"mode": "duckduckgo_lite", "query": query, "results": ddg_items}
     except Exception as exc:  # noqa: BLE001
-        errors.append(f"duckduckgo: {type(exc).__name__}: {exc}")
+        fallback_errors.append(f"duckduckgo:{type(exc).__name__}")
 
     return {
         "mode": "offline_fallback",
-        "query": q,
-        "max_results": limit,
-        "results": [],
-        "errors": errors,
+        "query": query,
+        "fallback_errors": fallback_errors,
+        "results": [
+            {
+                "title": f"[Offline Fallback] {query}",
+                "url": "",
+                "snippet": "Live search unreachable; rely on local hybrid_rag primary sources.",
+            }
+        ],
     }

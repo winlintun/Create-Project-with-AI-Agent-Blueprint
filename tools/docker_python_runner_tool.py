@@ -2,13 +2,14 @@
 Hardened Docker Sandbox Runner (`tools/docker_python_runner_tool.py`)
 - Adds `--name`, `--cap-drop=ALL`, `--tmpfs /tmp:size=16m,noexec,nosuid,nodev`.
 - On timeout, explicitly runs `docker kill <container_name>` so no orphan container survives.
+- When Docker is unavailable, returns `isolated=False` / `available=False` (code not run).
 """
 
 from __future__ import annotations
 
 import os
 import shutil
-import subprocess  # nosec B404 — runs fixed docker CLI argv only
+import subprocess
 import uuid
 from typing import Any
 
@@ -33,7 +34,7 @@ def build_docker_sandbox_cmd(
         "--network=none",
         "--read-only",
         "--cap-drop=ALL",
-        "--tmpfs", "/tmp:size=16m,noexec,nosuid,nodev",  # nosec B108 — container-internal tmpfs
+        "--tmpfs", "/tmp:size=16m,noexec,nosuid,nodev",
         f"--memory={memory}",
         f"--cpus={cpus}",
         f"--pids-limit={pids_limit}",
@@ -61,15 +62,15 @@ def docker_python_runner(
         raise ValueError("timeout_seconds must be between 1 and 60.")
     if shutil.which("docker") is None:
         return {
-            "isolated": True,
+            "isolated": False,
             "available": False,
             "passed": False,
-            "stderr": "Docker CLI not found.",
+            "stderr": "Docker CLI not found — code was NOT executed.",
         }
 
     cname, cmd = build_docker_sandbox_cmd(python_code, image=image, runtime=runtime)
     try:
-        proc = subprocess.run(  # nosec B603 — argv built internally, no shell
+        proc = subprocess.run(
             cmd, capture_output=True, text=True, timeout=timeout_seconds, check=False
         )
         return {
@@ -83,8 +84,8 @@ def docker_python_runner(
         }
     except subprocess.TimeoutExpired:
         # Actively kill the container so it does not keep running after CLI timeout
-        subprocess.run(["docker", "kill", cname], capture_output=True, text=True, check=False)  # nosec B603, B607
-        subprocess.run(["docker", "rm", "-f", cname], capture_output=True, text=True, check=False)  # nosec B603, B607
+        subprocess.run(["docker", "kill", cname], capture_output=True, text=True, check=False)
+        subprocess.run(["docker", "rm", "-f", cname], capture_output=True, text=True, check=False)
         return {
             "isolated": True,
             "available": True,

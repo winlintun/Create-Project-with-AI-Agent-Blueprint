@@ -11,23 +11,43 @@ from typing import Any
 
 from harness.validators import ensure_path_within_root, validate_session_id
 
-SENSITIVE_KEY_TOKENS = (
-    "token", "password", "passwd", "secret", "api_key",
-    "apikey", "authorization", "cookie", "credential", "private_key",
+SENSITIVE_KEY_WORDS = frozenset({
+    "token", "password", "passwd", "secret", "authorization",
+    "cookie", "credential", "credentials", "apikey", "bearer",
+})
+SENSITIVE_KEY_SUBSTRINGS = (
+    "api_key", "api-key", "apikey", "private_key", "private-key",
+    "access_key", "access-key", "client_secret", "refresh_token",
 )
 SECRET_VALUE_REGEX = re.compile(
-    r"(Bearer\s+[A-Za-z0-9._-]+|sk-[A-Za-z0-9]{10,}|ghp_[A-Za-z0-9]{10,})",
+    r"(Bearer\s+[A-Za-z0-9._-]+"
+    r"|sk-ant-[A-Za-z0-9_-]{10,}"
+    r"|sk-proj-[A-Za-z0-9_-]{10,}"
+    r"|sk-[A-Za-z0-9]{20,}"
+    r"|gsk_[A-Za-z0-9]{20,}"
+    r"|AIza[0-9A-Za-z_-]{30,}"
+    r"|ghp_[A-Za-z0-9]{10,}"
+    r"|gho_[A-Za-z0-9]{10,}"
+    r"|github_pat_[A-Za-z0-9_]{20,}"
+    r"|hf_[A-Za-z0-9]{20,}"
+    r"|xox[baprs]-[A-Za-z0-9-]{10,})",
     re.IGNORECASE,
 )
+
+
+def _is_sensitive_key(key: Any) -> bool:
+    low = str(key).lower()
+    if any(sub in low for sub in SENSITIVE_KEY_SUBSTRINGS):
+        return True
+    words = [w for w in re.split(r"[^a-z0-9]+", low) if w]
+    return any(w in SENSITIVE_KEY_WORDS for w in words)
 
 
 def redact_sensitive_data(obj: Any) -> Any:
     if isinstance(obj, dict):
         return {
             k: (
-                "***REDACTED***"
-                if any(t in str(k).lower() for t in SENSITIVE_KEY_TOKENS)
-                else redact_sensitive_data(v)
+                "***REDACTED***" if _is_sensitive_key(k) else redact_sensitive_data(v)
             )
             for k, v in obj.items()
         }

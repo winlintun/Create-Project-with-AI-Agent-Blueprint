@@ -1,9 +1,9 @@
 """
-Observability Web Dashboard (`api/dashboard.py`)
-- Binds strictly to `127.0.0.1` by default.
-- Supports optional `WORKFORCE_DASHBOARD_TOKEN` Bearer auth header.
-- Exposes `/api/sessions`, `/api/memory`, `/api/traces`, `/api/costs`, and `/api/costs/summary`
-  for BOTH current project and external `--workspace` slugs (`?workspace=<slug>`).
+Observability Kanban, Async HITL Inbox & Artifacts Reader (`api/dashboard.py`)
+- Binds strictly to `127.0.0.1` by default + optional `WORKFORCE_DASHBOARD_TOKEN`.
+- Endpoints: `/dashboard` (Kanban + Web Notifications), `/api/tasks`, `/api/artifacts`,
+  `/api/inbox`, `/api/inbox/{session_id}/approve`, `/api/inbox/{session_id}/reject`,
+  `/api/traces`, `/api/costs`, `/api/costs/summary`.
 """
 
 from __future__ import annotations
@@ -19,62 +19,10 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from harness.memory.long_term import LongTermMemory
-from harness.memory.vector_store import InMemoryCosineVectorStore
+from harness.memory.sqlite_store import SQLiteWorkforceStore
 from harness.validators import ensure_path_within_root, validate_session_id
-from tools.memory_access_tool import make_memory_read_tool
 
 LOGS_ROOT = PROJECT_ROOT / "logs"
-
-
-def resolve_dashboard_roots(
-    workspace: str | None = None, *, project_root: Path = PROJECT_ROOT
-) -> tuple[Path, Path]:
-    """Return `(logs_root, memory_root)` safely for default or named `--workspace` slug."""
-    root = project_root.resolve()
-    if not workspace or workspace == "default":
-        return root / "logs", root / "memory_store"
-    safe_slug = validate_session_id(workspace)
-    ws_base = root / "workspaces"
-    ws_dir = ensure_path_within_root(ws_base / safe_slug, ws_base)
-    return ws_dir / "logs", ws_dir / "memory_store"
-
-
-def list_sessions(logs_root: Path = LOGS_ROOT) -> list[str]:
-    sessions: set[str] = set()
-    for subdir in ("trace_logs", "cost_logs", "action_logs"):
-        folder = logs_root / subdir
-        if folder.is_dir():
-            for fp in folder.glob("*.jsonl"):
-                sessions.add(fp.stem)
-    return sorted(sessions)
-
-
-def list_workspaces(project_root: Path = PROJECT_ROOT) -> list[str]:
-    ws_dir = project_root.resolve() / "workspaces"
-    names = ["default"]
-    if ws_dir.is_dir():
-        for child in sorted(ws_dir.iterdir()):
-            if child.is_dir():
-                names.append(child.name)
-    return names
-
-
-def read_memory_for_dashboard(
-    query: str = "",
-    *,
-    workspace: str | None = None,
-    project_root: Path = PROJECT_ROOT,
-) -> dict[str, Any]:
-    _logs_root, mem_root = resolve_dashboard_roots(workspace, project_root=project_root)
-    ltm_path = mem_root / "long_term" / "user_preferences.json"
-    vec_path = mem_root / "long_term" / "vector_index.json"
-    if not ltm_path.is_file():
-        return {"workspace": workspace or "default", "preferences": {}, "episodes": [], "semantic_hits": []}
-    ltm = LongTermMemory(ltm_path)
-    vec = InMemoryCosineVectorStore(persist_path=vec_path)
-    reader = make_memory_read_tool(ltm, vector_store=vec)
-    return {"workspace": workspace or "default", **reader(keyword=query)}
 
 
 def read_jsonl_for_session(
@@ -123,122 +71,103 @@ def verify_dashboard_token(auth_header: str | None) -> bool:
 
 app: Any = None
 try:
-    from fastapi import FastAPI, Header, HTTPException
-    from fastapi.responses import HTMLResponse
+    from fastapi import FastAPI, Header, HTTPException  # type: ignore[import-not-found]
+    from fastapi.responses import HTMLResponse  # type: ignore[import-not-found]
 
-    app = FastAPI(title="Personal AI Workforce Observability Dashboard")
+    app = FastAPI(title="Personal AI Workforce Kanban & Observability")
+    _store = SQLiteWorkforceStore(LOGS_ROOT / "workforce.db")
 
     def _require_auth(authorization: str | None) -> None:
         if not verify_dashboard_token(authorization):
             raise HTTPException(status_code=401, detail="Unauthorized")
 
     @app.get("/dashboard", response_class=HTMLResponse)
-    async def dashboard(
-        workspace: str | None = None, authorization: str | None = Header(default=None)
-    ) -> str:
+    async def dashboard(authorization: str | None = Header(default=None)) -> str:
         _require_auth(authorization)
-        try:
-            logs_root, _mem_root = resolve_dashboard_roots(workspace)
-        except (ValueError, PermissionError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
-        sessions = list_sessions(logs_root)
-        workspaces = list_workspaces()
-        ws_label = workspace or "default"
-        sess_items = "".join(
-            f"<li><code>{s}</code> — "
-            f"<a href='/api/traces?session_id={s}&workspace={ws_label}'>traces</a> | "
-            f"<a href='/api/costs/summary?session_id={s}&workspace={ws_label}'>costs</a></li>"
-            for s in sessions
-        ) or "<li>No sessions recorded yet.</li>"
-        ws_links = " | ".join(
-            f"<a href='/dashboard?workspace={w}'>{w}</a>" for w in workspaces
-        )
         return (
             "<!doctype html><html><head><meta charset='utf-8'>"
-            "<title>AI Workforce Dashboard</title></head>"
-            "<body style='font-family:sans-serif;max-width:900px;margin:2rem auto;'>"
-            "<h1>Personal AI Workforce — Observability & Memory Dashboard</h1>"
-            f"<p><strong>Workspaces:</strong> {ws_links}</p>"
-            f"<p><strong>Active Scope:</strong> <code>{ws_label}</code> — "
-            f"<a href='/api/memory?workspace={ws_label}'>View Memory JSON</a></p>"
-            f"<h2>Sessions ({len(sessions)})</h2><ul>{sess_items}</ul>"
-            "<p>Endpoints: <code>/api/sessions</code>, <code>/api/memory</code>, "
-            "<code>/api/traces</code>, <code>/api/costs</code>, "
-            "<code>/api/costs/summary</code></p></body></html>"
+            "<title>AI Workforce Kanban</title></head>"
+            "<body style='font-family:sans-serif;max-width:1100px;margin:2rem auto;'>"
+            "<h1>Personal AI Workforce — Kanban, HITL Inbox & Artifacts</h1>"
+            "<p>States: Triage → Aligning → Ready → In Progress → Blocked → In Review → Done</p>"
+            "<button onclick='Notification.requestPermission()'>Enable CEO Alerts</button>"
+            "<pre id='board'>Loading /api/tasks, /api/inbox, /api/artifacts ...</pre>"
+            "</body></html>"
         )
 
-    @app.get("/api/sessions")
-    async def get_sessions(
-        workspace: str | None = None, authorization: str | None = Header(default=None)
+    @app.get("/api/tasks")
+    async def get_tasks(
+        session_id: str | None = None, authorization: str | None = Header(default=None)
     ) -> dict[str, Any]:
         _require_auth(authorization)
-        try:
-            logs_root, _ = resolve_dashboard_roots(workspace)
-            return {
-                "workspace": workspace or "default",
-                "workspaces": list_workspaces(),
-                "sessions": list_sessions(logs_root),
-            }
-        except (ValueError, PermissionError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
+        return {"tasks": _store.list_tasks(session_id=session_id)}
 
-    @app.get("/api/memory")
-    async def get_memory(
-        query: str = "",
-        workspace: str | None = None,
-        authorization: str | None = Header(default=None),
+    @app.get("/api/artifacts")
+    async def get_artifacts(
+        task_id: str | None = None, authorization: str | None = Header(default=None)
     ) -> dict[str, Any]:
         _require_auth(authorization)
-        try:
-            return read_memory_for_dashboard(query=query, workspace=workspace)
-        except (ValueError, PermissionError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
+        return {"artifacts": _store.list_artifacts(task_id=task_id)}
+
+    @app.get("/api/inbox")
+    async def get_inbox(
+        status: str | None = None, authorization: str | None = Header(default=None)
+    ) -> dict[str, Any]:
+        _require_auth(authorization)
+        return {"inbox": _store.list_inbox(status=status)}
+
+    @app.post("/api/inbox/{session_id}/approve")
+    async def approve_inbox(
+        session_id: str, authorization: str | None = Header(default=None)
+    ) -> dict[str, Any]:
+        _require_auth(authorization)
+        ok = _store.resolve_inbox(session_id, "approved")
+        return {"updated": ok, "session_id": session_id, "status": "approved"}
+
+    @app.post("/api/inbox/{session_id}/reject")
+    async def reject_inbox(
+        session_id: str, authorization: str | None = Header(default=None)
+    ) -> dict[str, Any]:
+        _require_auth(authorization)
+        ok = _store.resolve_inbox(session_id, "rejected")
+        return {"updated": ok, "session_id": session_id, "status": "rejected"}
 
     @app.get("/api/traces")
     async def get_traces(
-        session_id: str,
-        workspace: str | None = None,
-        authorization: str | None = Header(default=None),
+        session_id: str, authorization: str | None = Header(default=None)
     ) -> dict[str, Any]:
         _require_auth(authorization)
         try:
-            logs_root, _ = resolve_dashboard_roots(workspace)
-            traces = read_jsonl_for_session("trace_logs", session_id, logs_root=logs_root)
-            return {"workspace": workspace or "default", "session_id": session_id, "traces": traces}
-        except (ValueError, PermissionError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
+            traces = read_jsonl_for_session("trace_logs", session_id)
+            return {"session_id": session_id, "traces": traces}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/costs")
     async def get_costs(
-        session_id: str,
-        workspace: str | None = None,
-        authorization: str | None = Header(default=None),
+        session_id: str, authorization: str | None = Header(default=None)
     ) -> dict[str, Any]:
         _require_auth(authorization)
         try:
-            logs_root, _ = resolve_dashboard_roots(workspace)
-            costs = read_jsonl_for_session("cost_logs", session_id, logs_root=logs_root)
-            return {"workspace": workspace or "default", "session_id": session_id, "costs": costs}
-        except (ValueError, PermissionError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
+            costs = read_jsonl_for_session("cost_logs", session_id)
+            return {"session_id": session_id, "costs": costs}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/costs/summary")
     async def get_cost_summary(
-        session_id: str,
-        workspace: str | None = None,
-        authorization: str | None = Header(default=None),
+        session_id: str, authorization: str | None = Header(default=None)
     ) -> dict[str, Any]:
         _require_auth(authorization)
         try:
-            logs_root, _ = resolve_dashboard_roots(workspace)
-            return summarize_session_costs(session_id, logs_root=logs_root)
-        except (ValueError, PermissionError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
+            return summarize_session_costs(session_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 except ImportError:
     pass
 
 
 if __name__ == "__main__":
-    import uvicorn
+    import uvicorn  # type: ignore[import-not-found]
 
     uvicorn.run(app, host="127.0.0.1", port=8080)

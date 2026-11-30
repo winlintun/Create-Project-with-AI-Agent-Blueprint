@@ -9,12 +9,12 @@ from __future__ import annotations
 
 import fnmatch
 import re
-import subprocess  # nosec B404 — runs fixed, hardcoded git subcommands only
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 try:
-    import yaml
+    import yaml  # type: ignore[import-untyped]
 
     HAS_YAML = True
 except ImportError:
@@ -129,7 +129,7 @@ def is_protected_path(
 def check_git_preflight(workspace_root: Path) -> GitGuardStatus:
     root = workspace_root.resolve()
     warnings: list[str] = []
-    probe = subprocess.run(  # nosec B603, B607
+    probe = subprocess.run(
         ["git", "rev-parse", "--is-inside-work-tree"],
         cwd=root,
         capture_output=True,
@@ -140,7 +140,7 @@ def check_git_preflight(workspace_root: Path) -> GitGuardStatus:
         warnings.append("Workspace is not a Git repository; create a backup before editing.")
         return GitGuardStatus(False, "", False, 0, tuple(warnings))
 
-    branch_proc = subprocess.run(  # nosec B603, B607
+    branch_proc = subprocess.run(
         ["git", "branch", "--show-current"],
         cwd=root,
         capture_output=True,
@@ -153,7 +153,7 @@ def check_git_preflight(workspace_root: Path) -> GitGuardStatus:
             f"Currently on '{branch}'. Consider `--create-branch ai-workforce/<task>`."
         )
 
-    status_proc = subprocess.run(  # nosec B603, B607
+    status_proc = subprocess.run(
         ["git", "status", "--porcelain"],
         cwd=root,
         capture_output=True,

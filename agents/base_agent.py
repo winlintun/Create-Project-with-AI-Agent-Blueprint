@@ -41,10 +41,12 @@ class BaseAgent:
         *,
         trace_id: str | None = None,
         session_id: str | None = None,
+        include_tools: bool = False,
     ) -> LLMResponse:
         if self.llm_client is None:
             raise RuntimeError(f"LLMClient not configured for '{self.name}'.")
-        resp = self.llm_client.complete(self.load_system_prompt(), user_message)
+        schemas = self.tool_registry.export_tool_schemas(self.name) if include_tools else None
+        resp = self.llm_client.complete(self.load_system_prompt(), user_message, tools=schemas)
         if self.tracer is not None and session_id:
             self.tracer.record_token_cost(
                 trace_id=trace_id or "trace_unassigned",

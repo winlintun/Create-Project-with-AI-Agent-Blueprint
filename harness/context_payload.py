@@ -34,9 +34,11 @@ class StructuredContextPayload:
                 "original_ceo_intent": self.original_ceo_intent,
                 "approved_directive": self.approved_directive,
                 "constraints": list(self.constraints),
+                "context_notes": self.context_notes,
             },
             sort_keys=True,
             ensure_ascii=False,
+            default=str,
         )
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 

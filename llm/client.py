@@ -19,14 +19,14 @@ from pathlib import Path
 from typing import Any
 
 try:
-    import yaml
+    import yaml  # type: ignore[import-untyped]
 
     HAS_YAML = True
 except ImportError:
     HAS_YAML = False
 
 try:
-    import httpx
+    import httpx  # type: ignore[import-not-found]
 
     HAS_HTTPX = True
 except ImportError:
@@ -169,7 +169,7 @@ def _post_json_with_retry(
                     return dict(resp.json())
             raw = json.dumps(payload).encode("utf-8")
             req = urllib.request.Request(url, data=raw, headers=headers, method="POST")
-            with urllib.request.urlopen(req, timeout=timeout_seconds) as uresp:  # nosec B310
+            with urllib.request.urlopen(req, timeout=timeout_seconds) as uresp:
                 return dict(json.loads(uresp.read().decode("utf-8")))
         except urllib.error.HTTPError as exc:
             last_err = exc
@@ -263,17 +263,28 @@ class LLMClient:
             custom_handlers=self.custom_handlers,
         )
 
-    def complete(self, system_prompt: str, user_message: str) -> LLMResponse:
+    def complete(
+        self,
+        system_prompt: str,
+        user_message: str,
+        *,
+        tools: list[dict[str, Any]] | None = None,
+    ) -> LLMResponse:
         errors: list[str] = []
         for spec in self.providers:
             try:
-                return self._call_provider(spec, system_prompt, user_message)
+                return self._call_provider(spec, system_prompt, user_message, tools=tools)
             except Exception as exc:  # noqa: BLE001
                 errors.append(f"{spec.provider}({spec.model}): {type(exc).__name__}: {exc}")
         raise RuntimeError("LLM Fallback Chain failed -> " + " | ".join(errors))
 
     def _call_provider(
-        self, spec: ProviderSpec, system_prompt: str, user_message: str
+        self,
+        spec: ProviderSpec,
+        system_prompt: str,
+        user_message: str,
+        *,
+        tools: list[dict[str, Any]] | None = None,
     ) -> LLMResponse:
         if spec.provider in self.custom_handlers:
             return self.custom_handlers[spec.provider](spec, system_prompt, user_message)
@@ -300,6 +311,20 @@ class LLMClient:
                     "max_tokens": 2048,
                     "system": system_prompt,
                     "messages": [{"role": "user", "content": user_message}],
+                    **(
+                        {
+                            "tools": [
+                                {
+                                    "name": t["function"]["name"],
+                                    "description": t["function"].get("description", ""),
+                                    "input_schema": t["function"].get("parameters", {}),
+                                }
+                                for t in tools
+                            ]
+                        }
+                        if tools
+                        else {}
+                    ),
                 },
                 timeout_seconds=self.timeout_seconds,
             )
@@ -358,6 +383,7 @@ class LLMClient:
                         {"role": "user", "content": user_message},
                     ],
                     "temperature": 0.2,
+                    **({"tools": tools} if tools else {}),
                 },
                 timeout_seconds=self.timeout_seconds,
             )

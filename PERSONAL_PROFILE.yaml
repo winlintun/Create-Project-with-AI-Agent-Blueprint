@@ -1,0 +1,41 @@
+# Personal Guardrail Standard (PGS v1 — 個人護欄標準)
+pgs_version: "1.0"
+owner: "wangyi"
+
+pre_build_discovery:
+  goal: "Release a stable, responsive, and test-verified v1.0.1 patch of the personal portfolio web application with improved UI/UX and bug fixes."
+  problem_statement: "The current portfolio v1.0.0 lacks automated regression tests, exhibits minor responsive layout or asset-loading issues, and needs patch-level polish for production reliability."
+  target_user: "Recruiters, hiring managers, and potential clients reviewing the developer's projects and technical profile"
+  tdd_plan: "RED: Write failing unit/integration tests for portfolio routes, project data rendering, and contact form validation -> GREEN: Implement minimal fixes, data schemas, and endpoint handlers to pass all tests -> REFACTOR: Extract reusable UI components, clean up styles, and optimize asset loading while keeping tests green."
+  frontend_ui_ux: "Responsive layout with accessible semantic HTML, clean typography, mobile-first navigation, project showcase cards, and clear contact form feedback states."
+  backend_api: "Project metadata loader and lightweight contact-form endpoint (POST /api/contact) with schema validation and error handling (or N/A if purely static)."
+  success_metric: "100% of automated tests passing, Lighthouse Performance and Accessibility scores >= 90, and zero console or 404 errors on the v1.0.1 build."
+  non_goals:
+    - "Unapproved production database schema mutations"
+    - "Unsandboxed execution of untrusted code"
+
+habits:
+  context_switching:
+    wip_limit: 1
+    active_project: "my-portfolio-v1.0.1"
+  diy_tendency:
+    require_task_tag: true
+    allowed_tags:
+      - "DIY"
+      - "BUY"
+      - "AGENT"
+      - "DELEGATE"
+  perfectionism:
+    time_box_hours: 2
+    definition_of_done:
+      - "Core functionality works and passes unit tests"
+      - "No linters/security blockers (ruff, mypy, bandit)"
+  legacy_habits:
+    code_style_enforced: true
+    linters:
+      - "ruff"
+      - "mypy"
+      - "bandit"
+  shiny_object:
+    parking_lot_file: "ideas/parking_lot.md"
+    cooldown_days: 7

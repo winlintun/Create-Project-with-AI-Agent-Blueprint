@@ -1,8 +1,4 @@
-"""Runtime Hierarchy Policy Loader (`harness/hierarchy_loader.py`).
-
-Loads `config/hierarchy_config.yaml` (PyYAML or stdlib fallback) so `ManagerAI`
-respects `max_retries_per_step`, `max_concurrent_staff`, and CEO approval gates.
-"""
+"""Runtime Hierarchy Policy Loader (`harness/hierarchy_loader.py`)."""
 
 from __future__ import annotations
 
@@ -10,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 try:
-    import yaml
+    import yaml  # type: ignore[import-untyped]
 
     HAS_YAML = True
 except ImportError:
@@ -48,10 +44,7 @@ def load_hierarchy_config(config_path: Path | None = None) -> HierarchySettings:
             auto_forward_allowed=bool(t2.get("auto_forward_allowed", False)),
         )
 
-    retries = 2
-    conc = 4
-    req_mem = True
-    auto_fwd = False
+    retries, conc, req_mem, auto_fwd = 2, 4, True, False
     for line in raw.splitlines():
         clean = line.split("#", 1)[0].strip()
         if clean.startswith("max_retries_per_step:"):
