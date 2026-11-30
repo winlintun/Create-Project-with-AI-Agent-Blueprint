@@ -27,6 +27,8 @@ Memory episodes are persisted in `memory_store/long_term/` with a JSON vector in
 external `--workspace` runs isolate their state under `workspaces/<slug>/`. The Manager
 writes a memory episode, an artifact record, and a `project_book/` status entry after each
 successful workflow, and reads prior episodes at the start of the next workflow.
+Runtime state — memory `*.json`/`*.lock` files, logs, and CLI tooling state such as
+`.qoder/` — stays local and is excluded via `.gitignore`.
 
 ## Personal Guardrail Standard (PGS v1 — 個人護欄標準)
 - **Core Rule:** `PERSONAL_PROFILE.yaml` မဖြည့်ဘဲ / `guardrail_gate.check()` မအောင်မြင်ဘဲ ကုဒ်အသစ် မရေးရပါ။
