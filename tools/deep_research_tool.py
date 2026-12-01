@@ -9,6 +9,7 @@ Deep Research Multi-Query Parallel Orchestrator (`tools/deep_research_tool.py`)
 from __future__ import annotations
 
 import asyncio
+import functools
 from collections.abc import Callable
 from typing import Any
 
@@ -36,9 +37,11 @@ def make_deep_research_tool(
         executor = AsyncStaffExecutor(max_concurrency=4)
         tasks: list[tuple[str, Callable[[], Any]]] = []
         for idx, sq in enumerate(sub_queries, start=1):
-            tasks.append((f"web_{idx}", lambda q=sq: asyncio.to_thread(search_fn, q, 2)))
+            tasks.append((f"web_{idx}", functools.partial(asyncio.to_thread, search_fn, sq, 2)))
             if rag_fn is not None:
-                tasks.append((f"rag_{idx}", lambda q=sq: asyncio.to_thread(rag_fn, docs_dir, q, 2)))
+                tasks.append(
+                    (f"rag_{idx}", functools.partial(asyncio.to_thread, rag_fn, docs_dir, sq, 2))
+                )
         return await executor.run_parallel(tasks)
 
     def deep_research(query: str, min_sources: int = 2) -> dict[str, Any]:

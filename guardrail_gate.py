@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 try:
-    import yaml  # type: ignore[import-untyped]
+    import yaml
 
     HAS_YAML = True
 except ImportError:
@@ -269,7 +269,7 @@ def _ask_installed_agent_cli_suggestion(
     """Tier 0 (Primary): Use an installed AI Agent CLI to autosuggest PGS TODO values."""
     which = which_fn or shutil.which
     order: list[str] = []
-    pref = (preferred_agent or os.getenv("DEFAULT_AGENT", "")).strip().lower()
+    pref = (preferred_agent or os.getenv("DEFAULT_AGENT") or "").strip().lower()
     if pref in AGENT_CLI_PROMPT_COMMANDS:
         order.append(pref)
     for name in AGENT_CLI_PROMPT_COMMANDS:
@@ -311,7 +311,7 @@ def _ask_gemini_genai_suggestion(title: str, readme_hint: str = "") -> dict[str,
     if not os.getenv("GEMINI_API_KEY", "").strip():
         return None
     try:
-        from google import genai  # type: ignore[import-not-found]
+        from google import genai
     except ImportError:
         return None
     model_name = (

@@ -18,7 +18,7 @@ from collections.abc import Callable
 from typing import Any
 
 try:
-    import httpx  # type: ignore[import-not-found]
+    import httpx
 
     HAS_HTTPX = True
 except ImportError:

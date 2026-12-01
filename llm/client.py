@@ -19,14 +19,14 @@ from pathlib import Path
 from typing import Any
 
 try:
-    import yaml  # type: ignore[import-untyped]
+    import yaml
 
     HAS_YAML = True
 except ImportError:
     HAS_YAML = False
 
 try:
-    import httpx  # type: ignore[import-not-found]
+    import httpx
 
     HAS_HTTPX = True
 except ImportError:

@@ -28,5 +28,5 @@
 - **1. Context Switching (အာရုံပြောင်းလဲမှု):** `wip_limit = 1` — Active project တစ်ခုတည်းကိုသာ လုပ်ပါ။
 - **2. DIY Tendency (ကိုယ်တိုင်အကုန်လုပ်ချင်စိတ်):** Task တိုင်းကို `DIY` / `BUY` / `AGENT` / `DELEGATE` tag တပ်ပြီး မေးခွန်း ၃ ခု စစ်ပါ။
 - **3. Perfectionism (အပြစ်ကင်းစင်လိုစိတ်):** `time_box_hours = 2` နှင့် `definition_of_done` ကို လိုက်နာပါ။
-- **4. Legacy Habits (အကျင့်ဟောင်းများ):** Ruff / Mypy / Bandit linter စည်းမျဉ်းများကို လိုက်နာပါ။
+- **4. Legacy Habits (အကျင့်ဟောင်းများ):** Ruff / Mypy / Bandit linter စည်းမျဉ်းများ (`git-cli-rule.md`) ကို လိုက်နာပါ။
 - **5. Shiny Object (အသစ်မြင်တိုင်း စမ်းချင်စိတ်):** စိတ်ကူးအသစ်များကို `ideas/parking_lot.md` ထဲတွင် ၇ ရက် (`cooldown_days = 7`) သိမ်းထားပါ。
